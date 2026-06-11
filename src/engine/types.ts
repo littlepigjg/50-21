@@ -111,3 +111,37 @@ export type EditorTool =
   | 'star'
   | 'pit'
   | 'erase';
+
+export interface ReplaySnapshot {
+  robot: RobotState;
+  collectedStars: Position[];
+  currentStep: number;
+  highlightedBlockId?: string;
+  blockId?: string;
+  timestamp: number;
+}
+
+export interface ReplayRecord {
+  id: string;
+  levelId: string;
+  levelName: string;
+  levelSnapshot: Level;
+  program: Program;
+  snapshots: ReplaySnapshot[];
+  success: boolean;
+  totalStars: number;
+  starsCollected: number;
+  steps: number;
+  createdAt: number;
+  duration: number;
+  note?: string;
+}
+
+export type PlaybackStatus = 'idle' | 'playing' | 'paused' | 'finished';
+
+export interface PlaybackControl {
+  status: PlaybackStatus;
+  currentIndex: number;
+  speed: number;
+  direction: 'forward' | 'backward';
+}

@@ -1,7 +1,9 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import type { Level } from '../engine/types';
 import { LEVELS } from '../engine/levels';
 import { loadProgress, isLevelUnlocked } from '../engine/storage';
+import { getAllReplays } from '../engine/replayStorage';
+import { ReplayList } from './ReplayList';
 
 interface LevelSelectProps {
   onSelectLevel: (level: Level) => void;
@@ -39,6 +41,13 @@ export const LevelSelect: React.FC<LevelSelectProps> = ({
   const allLevels = useMemo(() => [...LEVELS, ...customLevels], [customLevels]);
 
   const [filter, setFilter] = React.useState<'all' | 'main' | 'custom'>('all');
+  const [showReplayList, setShowReplayList] = useState(false);
+  const [replayCount, setReplayCount] = useState(0);
+
+  useEffect(() => {
+    const replays = getAllReplays();
+    setReplayCount(replays.length);
+  }, [showReplayList]);
 
   const displayedLevels = useMemo(() => {
     if (filter === 'main') return LEVELS;
@@ -87,7 +96,18 @@ export const LevelSelect: React.FC<LevelSelectProps> = ({
             </div>
           </div>
 
-          <div className="flex gap-4 justify-center mt-8">
+          <div className="flex gap-4 justify-center mt-8 flex-wrap">
+            <button
+              onClick={() => setShowReplayList(true)}
+              className="btn-secondary relative"
+            >
+              🎬 回放记录
+              {replayCount > 0 && (
+                <span className="absolute -top-1 -right-1 bg-blue-500 text-white text-xs rounded-full w-5 h-5 flex items-center justify-center">
+                  {replayCount > 99 ? '99+' : replayCount}
+                </span>
+              )}
+            </button>
             <button onClick={onOpenEditor} className="btn-primary">
               🎨 关卡编辑器
             </button>
@@ -210,6 +230,13 @@ export const LevelSelect: React.FC<LevelSelectProps> = ({
           💡 提示：使用拖拽指令块的方式编程，控制机器人到达终点并收集所有星星
         </div>
       </div>
+
+      {showReplayList && (
+        <ReplayList
+          onClose={() => setShowReplayList(false)}
+          onReplayCountChange={() => setReplayCount(getAllReplays().length)}
+        />
+      )}
     </div>
   );
 };

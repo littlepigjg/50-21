@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
-import type { Level, Program, ProgramBlock } from '../engine/types';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import type { Level, Program, ProgramBlock, ReplayRecord } from '../engine/types';
 import type { ExecutionStep } from '../engine/GameEngine';
 import {
   createInitialExecutionState,
@@ -10,6 +10,13 @@ import { BlockPalette } from './blocks/BlockPalette';
 import { ProgramArea } from './blocks/ProgramArea';
 import { GameGrid } from './game/GameGrid';
 import { shareLevel, downloadLevel } from '../engine/storage';
+import {
+  createReplayFromExecution,
+  saveReplay,
+  getReplaysByLevel,
+} from '../engine/replayStorage';
+import { ReplayPlayer } from './ReplayPlayer';
+import { ReplayList } from './ReplayList';
 
 interface GameScreenProps {
   level: Level;
@@ -28,7 +35,9 @@ const ResultModal: React.FC<{
   onRetry: () => void;
   onNext?: () => void;
   onBack: () => void;
-}> = ({ success, starsCollected, totalStars, steps, error, onRetry, onNext, onBack }) => (
+  onReplay: () => void;
+  replaySaved: boolean;
+}> = ({ success, starsCollected, totalStars, steps, error, onRetry, onNext, onBack, onReplay, replaySaved }) => (
   <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 animate-fadeIn p-4">
     <div className={`game-card p-8 max-w-md w-full text-center animate-pop`}>
       {success ? (
@@ -51,9 +60,17 @@ const ResultModal: React.FC<{
             <div className="text-sm text-gray-500">执行步数</div>
             <div className="text-2xl font-bold text-primary-600">{steps}</div>
           </div>
-          <div className="flex gap-3 justify-center">
+          {replaySaved && (
+            <div className="mb-4 p-2 bg-green-50 border border-green-200 rounded-lg text-green-700 text-sm">
+              ✅ 本次通关已自动保存为回放记录
+            </div>
+          )}
+          <div className="flex gap-3 justify-center flex-wrap">
             <button onClick={onBack} className="btn-secondary">
               选关
+            </button>
+            <button onClick={onReplay} className="btn-secondary">
+              🎬 看回放
             </button>
             <button onClick={onRetry} className="btn-secondary">
               再玩一次
@@ -76,10 +93,20 @@ const ResultModal: React.FC<{
               {starsCollected} / {totalStars}
             </div>
           </div>
-          <div className="flex gap-3 justify-center">
+          {replaySaved && (
+            <div className="mb-4 p-2 bg-blue-50 border border-blue-200 rounded-lg text-blue-700 text-sm">
+              💾 本次执行已记录，可查看回放分析问题
+            </div>
+          )}
+          <div className="flex gap-3 justify-center flex-wrap">
             <button onClick={onBack} className="btn-secondary">
               选关
             </button>
+            {replaySaved && (
+              <button onClick={onReplay} className="btn-secondary">
+                🎬 看回放
+              </button>
+            )}
             <button onClick={onRetry} className="btn-primary">
               重试
             </button>
@@ -105,6 +132,15 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   const [showHint, setShowHint] = useState(false);
   const [speed, setSpeed] = useState(500);
   const animationRef = useRef<number | null>(null);
+  const runStartTimeRef = useRef<number>(0);
+  const [lastReplay, setLastReplay] = useState<ReplayRecord | null>(null);
+  const [showReplayPlayer, setShowReplayPlayer] = useState(false);
+  const [showReplayList, setShowReplayList] = useState(false);
+  const [replayCount, setReplayCount] = useState(0);
+
+  useEffect(() => {
+    setReplayCount(getReplaysByLevel(level.id).length);
+  }, [level.id, showResult, showReplayList]);
 
   const currentState = executionSteps[currentStepIndex]?.state || createInitialExecutionState(level);
 
@@ -123,6 +159,14 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     return Math.max(40, Math.min(70, Math.min(byWidth, byHeight)));
   }, [level.width, level.height]);
 
+  const saveCurrentReplay = useCallback((success: boolean) => {
+    if (executionSteps.length === 0) return;
+    const duration = Date.now() - runStartTimeRef.current;
+    const replay = createReplayFromExecution(level, program, executionSteps, success, duration);
+    const saved = saveReplay(replay);
+    setLastReplay(saved);
+  }, [executionSteps, level, program]);
+
   const runProgram = () => {
     if (mainBlocks.length === 0) return;
 
@@ -132,6 +176,8 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       setCurrentStepIndex(0);
       setIsRunning(true);
       setShowResult(false);
+      setLastReplay(null);
+      runStartTimeRef.current = Date.now();
     } catch (e) {
       alert('程序执行出错：' + (e as Error).message);
     }
@@ -143,9 +189,17 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     if (currentStepIndex >= executionSteps.length - 1) {
       setIsRunning(false);
       const finalState = executionSteps[executionSteps.length - 1].state;
+      const success = finalState.status === 'success';
+      
+      try {
+        saveCurrentReplay(success);
+      } catch (e) {
+        console.warn('保存回放失败:', e);
+      }
+
       setShowResult(true);
 
-      if (finalState.status === 'success') {
+      if (success) {
         const stars = level.stars.length - finalState.robot.stars.length;
         updateLevelProgress(level.id, stars, finalState.currentStep);
       }
@@ -159,7 +213,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     return () => {
       if (animationRef.current) clearTimeout(animationRef.current);
     };
-  }, [isRunning, currentStepIndex, executionSteps, speed, level]);
+  }, [isRunning, currentStepIndex, executionSteps, speed, level, saveCurrentReplay]);
 
   const handleReset = () => {
     if (animationRef.current) clearTimeout(animationRef.current);
@@ -175,6 +229,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         const steps = generateExecutionPlan(level, program);
         setExecutionSteps(steps);
         setCurrentStepIndex(0);
+        runStartTimeRef.current = Date.now();
       } catch (e) {
         alert('程序执行出错：' + (e as Error).message);
       }
@@ -185,8 +240,16 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       setCurrentStepIndex((prev) => prev + 1);
       if (currentStepIndex === executionSteps.length - 2) {
         const finalState = executionSteps[executionSteps.length - 1].state;
+        const success = finalState.status === 'success';
+        
+        try {
+          saveCurrentReplay(success);
+        } catch (e) {
+          console.warn('保存回放失败:', e);
+        }
+
         setShowResult(true);
-        if (finalState.status === 'success') {
+        if (success) {
           const stars = level.stars.length - finalState.robot.stars.length;
           updateLevelProgress(level.id, stars, finalState.currentStep);
         }
@@ -200,6 +263,13 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       alert('关卡JSON已复制到剪贴板！分享给朋友吧~');
     } else {
       downloadLevel(level);
+    }
+  };
+
+  const handleWatchLastReplay = () => {
+    if (lastReplay) {
+      setShowResult(false);
+      setShowReplayPlayer(true);
     }
   };
 
@@ -224,6 +294,18 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             </div>
 
             <div className="flex items-center gap-3 flex-wrap">
+              <button
+                onClick={() => setShowReplayList(true)}
+                className="btn-secondary !py-2 !px-4 flex items-center gap-2 relative"
+              >
+                🎬 回放
+                {replayCount > 0 && (
+                  <span className="absolute -top-1 -right-1 bg-blue-500 text-white text-xs rounded-full w-5 h-5 flex items-center justify-center">
+                    {replayCount > 99 ? '99+' : replayCount}
+                  </span>
+                )}
+              </button>
+
               <div className="flex items-center gap-2 bg-yellow-50 px-4 py-2 rounded-xl">
                 <span className="text-xl">⭐</span>
                 <span className="font-bold text-yellow-700">
@@ -363,6 +445,24 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           }}
           onNext={onNextLevel}
           onBack={onBack}
+          onReplay={handleWatchLastReplay}
+          replaySaved={!!lastReplay}
+        />
+      )}
+
+      {showReplayPlayer && lastReplay && (
+        <ReplayPlayer
+          replay={lastReplay}
+          onClose={() => setShowReplayPlayer(false)}
+        />
+      )}
+
+      {showReplayList && (
+        <ReplayList
+          levelId={level.id}
+          levelName={level.name}
+          onClose={() => setShowReplayList(false)}
+          onReplayCountChange={() => setReplayCount(getReplaysByLevel(level.id).length)}
         />
       )}
     </div>
